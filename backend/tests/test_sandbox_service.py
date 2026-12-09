@@ -123,3 +123,16 @@ def test_test_sandbox_echo_endpoint():
         assert data["sandbox_id"] == "sb-echo-123"
         assert data["stdout"] == "sandbox works"
         assert data["exit_code"] == 0
+
+
+@pytest.mark.asyncio
+async def test_unavailable_docker_never_falls_back_to_host(monkeypatch):
+    from app.services import sandbox_client
+
+    monkeypatch.setattr(settings, "SANDBOX_PROVIDER", "docker")
+    monkeypatch.setattr(sandbox_client, "is_docker_available", AsyncMock(return_value=False))
+
+    with pytest.raises(sandbox_client.SandboxCreationError, match="Docker sandbox is unavailable"):
+        await create_sandbox(image="node:20-slim")
+
+    assert not _local_sandboxes

@@ -515,6 +515,8 @@ async def generate_fix(
     diagnosed: DiagnosedViolation,
     repo_path: str,
     scan_id: str,
+    *,
+    verification_feedback: Optional[str] = None,
 ) -> ProposedFix:
     """
     Generates a validated code patch for a diagnosed violation.
@@ -574,6 +576,12 @@ async def generate_fix(
         )
 
     system_prompt, user_prompt = build_fix_prompt(diagnosed, context, guidance=guidance)
+    if verification_feedback:
+        user_prompt += (
+            "\n\nThe previous patch failed verification. Generate a different fix "
+            "against the original source, preserving unrelated behavior. "
+            f"Verifier outcome: {verification_feedback}"
+        )
     model_choice = getattr(settings, "FIX_GENERATION_MODEL", "ultra").lower()
 
     raw_response = ""

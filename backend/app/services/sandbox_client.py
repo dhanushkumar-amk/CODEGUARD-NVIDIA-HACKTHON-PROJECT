@@ -136,8 +136,7 @@ async def create_sandbox(image: Optional[str] = None) -> SandboxHandle:
     """
     Provision an isolated sandbox container via Docker or Local Container Isolation.
     - If Docker daemon is running: provisions an isolated Docker container.
-    - If Docker daemon is offline or running on platforms like Render: provisions
-      an isolated local process sandbox workspace with zero delay and zero failure.
+    - Explicit local mode runs host subprocesses for trusted development.
     """
     global _active_sandboxes
 
@@ -207,21 +206,16 @@ async def create_sandbox(image: Optional[str] = None) -> SandboxHandle:
                             status="ready",
                             created_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                         )
-                    else:
-                        err_text = stderr.decode("utf-8", errors="replace")[:200]
-                        logger.warning(
-                            f"Docker run returned code {proc.returncode} ({err_text}). "
-                            "Seamlessly falling back to isolated workspace engine."
-                        )
-                except Exception as d_err:
-                    logger.warning(f"Docker launch exception: {d_err}. Falling back to isolated workspace engine.")
-            else:
-                logger.info(
-                    "Docker daemon offline or unavailable (e.g. Render / Cloud Container). "
-                    "Using isolated local workspace sandbox engine."
-                )
+                    raise SandboxCreationError(
+                        stderr.decode("utf-8", errors="replace")[:200]
+                    )
+                except Exception as exc:
+                    raise SandboxCreationError("Docker sandbox could not start") from exc
+            raise SandboxCreationError("Docker sandbox is unavailable")
 
-        # Provider 2: Local Isolated Workspace Engine (Render / Cloud / Zero-Failure Fallback)
+        if target_image != "local" and provider != "local":
+            raise SandboxCreationError("Unsupported sandbox provider")
+
         sb_id = f"sb-local-{uuid.uuid4().hex[:8]}"
         sb_dir = Path(tempfile.mkdtemp(prefix="codeguard_sb_"))
         _local_sandboxes[sb_id] = sb_dir
@@ -233,7 +227,7 @@ async def create_sandbox(image: Optional[str] = None) -> SandboxHandle:
             created_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         )
 
-    except Exception:
+    except (Exception, asyncio.CancelledError):
         async with _concurrency_lock:
             if _active_sandboxes > 0:
                 _active_sandboxes -= 1

@@ -22,7 +22,7 @@ export const StageTimeline: React.FC<StageTimelineProps> = ({
         </span>
       </div>
 
-      <div className="flex items-start gap-0">
+      <div className="grid grid-cols-3 gap-x-2 gap-y-4 sm:flex sm:items-start sm:gap-0">
         {PIPELINE_STEPS.map((step: PipelineStep, index: number) => {
           const isDone = index < activeIndex || isCompleted;
           const isActive = index === activeIndex && !isCompleted;
@@ -34,6 +34,7 @@ export const StageTimeline: React.FC<StageTimelineProps> = ({
             <React.Fragment key={step.id}>
               <div
                 data-testid={`timeline-step-${step.id}`}
+                aria-current={isActive ? "step" : undefined}
                 className={`flex flex-col items-center flex-1 min-w-0 ${isUpcoming ? 'opacity-40' : ''}`}
               >
                 {/* Step indicator */}
@@ -81,7 +82,7 @@ export const StageTimeline: React.FC<StageTimelineProps> = ({
 
               {/* Connector line between steps */}
               {index < PIPELINE_STEPS.length - 1 && (
-                <div className="flex items-center pt-3.5 -mx-1">
+                <div className="hidden items-center pt-3.5 -mx-1 sm:flex">
                   <div
                     className={`h-px w-4 sm:w-6 ${
                       index < activeIndex || isCompleted ? 'bg-ink/30' : 'bg-line'

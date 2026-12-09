@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useScanProgress } from '../hooks/useScanProgress';
 import { StageTimeline } from '../components/StageTimeline';
+import { RepairAttempts } from '../components/RepairAttempts';
 import { LiveCounter } from '../components/LiveCounter';
 import { Button } from '../components/Button';
 import { Badge } from '../components/Badge';
@@ -48,6 +49,9 @@ export const ScanProgress: React.FC = () => {
     }
   }, [isCompleted, scanId, navigate]);
 
+  const attempts = history.flatMap(({ data }) =>
+    data?.repair_attempt ? [data.repair_attempt] : []
+  ).reverse();
   const displayStageTitle = getStageDisplayLabel(stage);
   const isLlmActive =
     stage === 'diagnosing' ||
@@ -86,7 +90,7 @@ export const ScanProgress: React.FC = () => {
 
           <h1 className="text-xl sm:text-2xl font-bold font-sans text-ink flex items-center gap-2">
             <Shield className="text-primary shrink-0" size={20} />
-            <span>Auditing scan:</span>
+            <span>Accessibility audit</span>
             <span className="font-mono text-primary text-base sm:text-xl font-medium truncate max-w-xs sm:max-w-md">
               {scanId}
             </span>
@@ -134,6 +138,9 @@ export const ScanProgress: React.FC = () => {
 
           <div
             data-testid="progress-bar-container"
+            role="progressbar"
+            aria-label="Overall pipeline progress"
+            aria-valuenow={Math.min(100, Math.max(0, progress))}
             className="w-full h-2 bg-surface-2 rounded-[4px] overflow-hidden border border-line"
           >
             <div
@@ -239,6 +246,8 @@ export const ScanProgress: React.FC = () => {
           </div>
         )}
       </div>
+
+      <RepairAttempts attempts={attempts} />
 
       {/* Real-time Event Feed - Flat hairline borders */}
       <div className="border border-line bg-paper p-4 sm:p-5">
