@@ -9,6 +9,13 @@ from pydantic import BaseModel
 
 from app.models.schemas import ScanReport
 from app.services.aggregator_service import build_scan_report
+from app.services.evidence_view_service import (
+    EvidencePlannerBusy,
+    EvidencePlannerUnavailable,
+    EvidenceView,
+    EvidenceViewRequest,
+    plan_evidence_view,
+)
 from app.state import get_scan
 
 logger = logging.getLogger(__name__)
@@ -52,6 +59,17 @@ async def get_scan_report(scan_id: str) -> ScanReport:
                 )
 
     return report
+
+
+@router.post("/{scan_id}/evidence-view", response_model=EvidenceView)
+async def create_evidence_view(scan_id: str, request: EvidenceViewRequest) -> EvidenceView:
+    report = await get_scan_report(scan_id)
+    try:
+        return await plan_evidence_view(report, request.question)
+    except EvidencePlannerBusy:
+        raise HTTPException(status_code=429, detail="Evidence planner is busy. Try again shortly.")
+    except EvidencePlannerUnavailable:
+        raise HTTPException(status_code=503, detail="Could not compose an evidence view.")
 
 
 @router.get(

@@ -1,6 +1,7 @@
 import axios from 'axios';
 import {
   CreatePRResponse,
+  EvidenceView,
   ProposedFix,
   ScanReport,
   ScanStartResponse,
@@ -65,6 +66,13 @@ export async function createRemediationPR(
   const response = await apiClient.post<CreatePRResponse>(
     `/api/report/${scanId}/create-pr`,
     repoUrl ? { repo_url: repoUrl } : {}
+  );
+  return response.data;
+}
+
+export async function createEvidenceView(scanId: string, question: string): Promise<EvidenceView> {
+  const response = await apiClient.post<EvidenceView>(
+    `/api/report/${encodeURIComponent(scanId)}/evidence-view`, { question }, { timeout: 20000 }
   );
   return response.data;
 }

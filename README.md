@@ -59,6 +59,12 @@ CodeGuard implements a tiered, cost-optimized LLM orchestration architecture pow
 
 ---
 
+## Generative evidence workbench
+
+Open a scan report and ask a question in **Evidence workbench**, such as “Show verified fixes and their evidence.” Nemotron selects up to four panels from a fixed catalog. FastAPI validates the component types and finding references against the scan, and React renders the panels with `json-render` using the report's own data. Supported panels cover findings, patch diffs, verification outcomes, and repair attempts.
+
+The planner uses metadata from the first 60 findings, a 15-second request deadline, and a per-process limit of 12 requests per minute. The standard report remains available if planning fails or the model cannot find matching evidence. The generated canvas is read-only. Use the existing report control to review and create a remediation pull request.
+
 ## How Sandbox Verification Works
 
 The sandbox client provides one interface for workspace creation, file transfer, command execution, timeouts, and cleanup. For a scan, CodeGuard creates a clean baseline workspace and installs dependencies when a supported package manifest is found. Each proposed fix is tested in a fresh verification workspace: the patch is applied, axe-core is run, and the repository test command is executed when available. Sandbox IDs are tracked per scan and cleaned up after the pipeline completes.
@@ -76,11 +82,15 @@ The sandbox client provides one interface for workspace creation, file transfer,
                    `-- Run repository tests
 ```
 
+### Repair loop
+
+The detector identifies candidate WCAG violations, the diagnosis stage prepares source-grounded guidance, and the patch generator proposes a change. The harness verifies each patch in a fresh workspace. If a regression test fails, the target finding persists, or accessibility declines, it sends the failure category back to the patch generator. Each fix gets at most one revision and each scan gets at most five revisions. The existing model-budget controls apply to revision requests. The live dashboard and final report show the attempt outcomes.
+
 ### Sandbox providers
 
-- **Docker** (`SANDBOX_PROVIDER=docker`, default): starts a disposable container when Docker is available. If Docker cannot be reached, the current implementation falls back to the local workspace provider.
+- **Docker** (`SANDBOX_PROVIDER=docker`, default): starts a disposable container when Docker is available. If Docker cannot be reached, proposed fixes remain unverified.
 - **Modal** (`SANDBOX_PROVIDER=modal`): provisions a Modal Sandbox using the configured Modal account and the Playwright image defined by the sandbox client.
-- **Local workspace**: stores files in a temporary directory and runs commands as local subprocesses. This is useful for development and tests, but it does not isolate untrusted repository code from the host. Do not use it as a security boundary for arbitrary repositories.
+- **Local workspace** (`SANDBOX_PROVIDER=local`, trusted development only): stores files in a temporary directory and runs commands as local subprocesses. This is useful for development and tests, but it does not isolate untrusted repository code from the host. Do not use it as a security boundary for arbitrary repositories.
 
 Dependency installation and browser availability depend on the selected provider and target repository. A passing axe scan and test command are useful verification signals; they do not establish complete WCAG conformance or guarantee that a generated patch is correct. Review changes before merging.
 
@@ -204,7 +214,7 @@ cp .env.example .env
 Edit `backend/.env` with your API credentials (refer to `backend/.env.example` and `backend/.env.production.example` for reference):
 ```env
 NEBIUS_TOKEN_FACTORY_API_KEY=your_nebius_api_key_here
-SANDBOX_PROVIDER=docker  # docker (default), modal, or local fallback when Docker is unavailable
+SANDBOX_PROVIDER=docker  # docker (default), modal, or local for trusted development
 SANDBOX_DEFAULT_IMAGE=node:20-slim
 GITHUB_TOKEN=your_personal_access_token_here      # required for automated PR creation
 TAVILY_API_KEY=your_tavily_api_key_here          # required for live WCAG web grounding

@@ -1,3 +1,5 @@
+import { EvidenceWorkbench } from '../components/EvidenceWorkbench';
+import { RepairAttempts } from '../components/RepairAttempts';
 import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import {
@@ -205,6 +207,10 @@ export const Report: React.FC = () => {
     report.verification_results?.filter((v) => v.verified).length ??
     0;
 
+  const attempts = (report.fixes ?? []).flatMap((fix) =>
+    (report.verification_results?.find((result) => result.fix_id === fix.fix_id)?.attempts ?? [])
+      .map((attempt) => ({ file: fix.file ?? fix.fix_id, ...attempt }))
+  );
   const totalFixesAttempted = report.fixes?.length || 0;
   const fixSuccessRate =
     totalViolations > 0 ? Math.round((verifiedFixesCount / totalViolations) * 100) : 100;
@@ -356,6 +362,8 @@ export const Report: React.FC = () => {
         branch={report.branch}
       />
 
+      {totalViolations > 0 && <EvidenceWorkbench key={report.scan_id} report={report} />}
+
       {/* Notice: Sandbox verification unavailable */}
       {report.overall_score_before == null && (
         <div
@@ -486,6 +494,8 @@ export const Report: React.FC = () => {
           </section>
         </>
       )}
+
+      {attempts.length > 0 && <RepairAttempts attempts={attempts} />}
 
       {/* D. COST & MODEL USAGE SECTION - Monad hairline treatment with primary accent */}
       <section className="border border-line bg-paper p-5 flex flex-col gap-4">
