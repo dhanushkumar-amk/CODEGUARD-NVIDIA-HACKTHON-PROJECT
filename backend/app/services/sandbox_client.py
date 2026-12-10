@@ -304,10 +304,22 @@ async def run_command(
             is_win = os.name == "nt"
             creationflags = subprocess.CREATE_NEW_PROCESS_GROUP if is_win else 0
 
+            # Strip sensitive host credentials from sandbox environment
+            sensitive_keys = {
+                "NEBIUS_TOKEN_FACTORY_API_KEY",
+                "TAVILY_API_KEY",
+                "GITHUB_TOKEN",
+                "DATABASE_URL",
+                "MODAL_TOKEN_ID",
+                "MODAL_TOKEN_SECRET",
+            }
+            clean_env = {k: v for k, v in os.environ.items() if k not in sensitive_keys}
+
             proc = subprocess.Popen(
                 command,
                 shell=True,
                 cwd=str(sb_dir),
+                env=clean_env,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,

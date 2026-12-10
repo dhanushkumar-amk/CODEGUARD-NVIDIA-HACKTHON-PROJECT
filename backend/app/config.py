@@ -50,6 +50,13 @@ class Settings(BaseSettings):
     # GitHub Integration
     GITHUB_TOKEN: str = ""
 
+    # Database Persistence (PostgreSQL in production, SQLite fallback for local/test)
+    DATABASE_URL: str = "sqlite+aiosqlite:///./codeguard.db"
+
+    # Bounded Repair Loop Limits
+    MAX_REVISIONS_PER_FINDING: int = 1
+    MAX_REVISIONS_PER_SCAN: int = 5
+
     # CORS
     CORS_ORIGINS: Union[List[str], str] = [
         "http://localhost:5173",

@@ -172,16 +172,15 @@ def commit_verified_fixes(
     branch_name: str,
     scan_id: str,
     client: Optional[Github] = None,
+    selected_fixes: Optional[List[Tuple[ProposedFix, Optional[Any]]]] = None,
 ) -> int:
     """
     Loads all ProposedFix records with final_status='fixed_and_verified'
-    for this scan_id from state.py.
-    For each one, gets the file's current content on the branch,
-    applies the fix (reuse apply_fix_to_file from Phase 18), and
-    commits it to that file on the branch via the GitHub API.
+    for this scan_id from state.py (or uses explicit `selected_fixes` bundle).
+    Applies each fix to the branch and commits via the GitHub API.
     Returns the count of files changed.
     """
-    verified_items = get_verified_fixes_for_scan(scan_id)
+    verified_items = selected_fixes if selected_fixes is not None else get_verified_fixes_for_scan(scan_id)
     if not verified_items:
         raise ValueError(
             f"No verified fixes with final_status='fixed_and_verified' found for scan '{scan_id}'."
@@ -272,13 +271,15 @@ def open_pull_request(
     scan_id: str,
     client: Optional[Github] = None,
     head_owner: Optional[str] = None,
+    draft: bool = True,
+    selected_fixes: Optional[List[Tuple[ProposedFix, Optional[Any]]]] = None,
 ) -> str:
     """
-    Opens a real PR from branch_name into base_branch.
+    Opens a real (draft by default) PR from branch_name into base_branch.
     Supports cross-repository fork PRs when head_owner is specified.
     Returns the real PR URL from GitHub's response.
     """
-    verified_items = get_verified_fixes_for_scan(scan_id)
+    verified_items = selected_fixes if selected_fixes is not None else get_verified_fixes_for_scan(scan_id)
     count = len(verified_items)
     if count == 0:
         raise ValueError(f"No verified fixes found for scan '{scan_id}'.")
@@ -342,6 +343,7 @@ def open_pull_request(
             body=pr_body,
             head=target_head,
             base=target_base,
+            draft=draft,
         )
         logger.info(f"Opened PR #{pr.number} on {repo_owner}/{repo_name}: {pr.html_url}")
         return pr.html_url
@@ -353,7 +355,12 @@ def open_pull_request(
         raise
 
 
-def create_remediation_pr(repo_url: str, scan_id: str) -> Dict[str, Any]:
+def create_remediation_pr(
+    repo_url: str,
+    scan_id: str,
+    draft: bool = True,
+    selected_fixes: Optional[List[Tuple[ProposedFix, Optional[Any]]]] = None,
+) -> Dict[str, Any]:
     """
     Parses owner/repo from repo_url, orchestrates:
       1. create_remediation_branch()
@@ -462,6 +469,7 @@ def create_remediation_pr(repo_url: str, scan_id: str) -> Dict[str, Any]:
             branch_name=branch_name,
             scan_id=scan_id,
             client=client,
+            selected_fixes=selected_fixes,
         )
 
         # 3. Open Pull Request on upstream
@@ -473,12 +481,15 @@ def create_remediation_pr(repo_url: str, scan_id: str) -> Dict[str, Any]:
             scan_id=scan_id,
             client=client,
             head_owner=head_owner,
+            draft=draft,
+            selected_fixes=selected_fixes,
         )
 
         return {
             "status": "success",
             "pr_url": pr_url,
             "files_changed": files_changed,
+            "draft": draft,
         }
 
     except GithubException as ge:

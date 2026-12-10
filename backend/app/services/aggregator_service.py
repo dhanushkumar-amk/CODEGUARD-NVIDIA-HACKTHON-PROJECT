@@ -305,6 +305,7 @@ def build_scan_report(scan_id: str) -> ScanReport:
         scan_id=scan_id,
         repo_url=repo_url,
         branch=branch,
+        source_commit_sha=scan.get("source_commit_sha"),
         violations=raw_violations,
         fixes=raw_fixes,
         verification_results=raw_verifications,

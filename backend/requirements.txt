@@ -14,3 +14,7 @@ pytest-asyncio>=0.23.0
 PyGithub>=2.1.1
 tavily-python>=0.8.0
 modal>=1.6.4,<2
+sqlalchemy[asyncio]>=2.0.0
+asyncpg>=0.29.0
+aiosqlite>=0.20.0
+alembic>=1.13.0

@@ -10,7 +10,13 @@ import {
   FileCode,
   Search,
 } from 'lucide-react';
-import { UnifiedViolationRecord, Violation, ProposedFix, VerificationResult } from '../types';
+import {
+  AttemptHistoryItem,
+  UnifiedViolationRecord,
+  Violation,
+  ProposedFix,
+  VerificationResult,
+} from '../types';
 import { Badge } from './Badge';
 import { ViolationCard, formatCategoryLabel } from './ViolationCard';
 import { FixDiffViewer } from './FixDiffViewer';
@@ -20,6 +26,9 @@ export interface FilterableViolationsListProps {
   fallbackViolations?: Violation[];
   fallbackFixes?: ProposedFix[];
   fallbackVerifications?: VerificationResult[];
+  attemptHistory?: Record<string, AttemptHistoryItem[]>;
+  selectedAttemptIds?: string[];
+  onToggleAttempt?: (attemptId: string) => void;
 }
 
 export const FilterableViolationsList: React.FC<FilterableViolationsListProps> = ({
@@ -27,6 +36,9 @@ export const FilterableViolationsList: React.FC<FilterableViolationsListProps> =
   fallbackViolations = [],
   fallbackFixes = [],
   fallbackVerifications = [],
+  attemptHistory,
+  selectedAttemptIds = [],
+  onToggleAttempt,
 }) => {
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [severityFilter, setSeverityFilter] = useState<string>('all');
@@ -295,12 +307,33 @@ export const FilterableViolationsList: React.FC<FilterableViolationsListProps> =
                 className={leftStripeClass}
               >
                 {/* Row */}
-                <button
-                  type="button"
-                  onClick={() => toggleExpand(v.id)}
-                  aria-expanded={isExpanded}
-                  className="w-full px-4 py-3 flex flex-col sm:grid sm:grid-cols-[1fr_auto_auto_auto_auto] sm:items-center gap-2 sm:gap-4 text-left focus:outline-none hover:bg-surface-1/40 transition-colors cursor-pointer"
-                >
+                <div className="flex items-center">
+                  {item.final_status === 'fixed_and_verified' && item.fix && onToggleAttempt && (
+                    <div className="pl-3 flex items-center">
+                      {(() => {
+                        const attempts = attemptHistory?.[v.id];
+                        const latestVerified = attempts?.slice().reverse().find((a) => a.verified) || attempts?.[attempts.length - 1];
+                        const targetAttemptId = latestVerified?.attempt_id || item.fix.fix_id;
+                        const isChecked = selectedAttemptIds.includes(targetAttemptId);
+                        return (
+                          <input
+                            type="checkbox"
+                            checked={isChecked}
+                            onChange={() => onToggleAttempt(targetAttemptId)}
+                            aria-label={`Select verified patch for ${v.id}`}
+                            data-testid={`select-patch-${v.id}`}
+                            className="w-4 h-4 accent-primary cursor-pointer rounded"
+                          />
+                        );
+                      })()}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => toggleExpand(v.id)}
+                    aria-expanded={isExpanded}
+                    className="w-full px-4 py-3 flex flex-col sm:grid sm:grid-cols-[1fr_auto_auto_auto_auto] sm:items-center gap-2 sm:gap-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-1 hover:bg-surface-1/40 transition-colors cursor-pointer"
+                  >
                   {/* Violation name + ID */}
                   <div className="flex items-center gap-2 min-w-0">
                     <span className="font-mono text-[11px] text-muted shrink-0">{v.id}</span>
@@ -333,6 +366,7 @@ export const FilterableViolationsList: React.FC<FilterableViolationsListProps> =
                     {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                   </div>
                 </button>
+                </div>
 
                 {/* Expanded details */}
                 <AnimatePresence>
@@ -383,15 +417,67 @@ export const FilterableViolationsList: React.FC<FilterableViolationsListProps> =
                               )}
                               <span className="text-xs text-ink font-medium">
                                 {item.verification.verified
-                                  ? 'Verified in isolated Nebius sandbox — zero regressions'
+                                  ? 'Verified in isolated sandbox — zero regressions'
                                   : 'Verification failed in execution sandbox'}
                               </span>
                             </div>
-                            {item.verification.axe_score_after !== undefined && (
+                            {item.verification.axe_score_after !== undefined && item.verification.axe_score_after !== null && (
                               <span className="text-[11px] font-mono text-muted">
                                 axe-core score: {item.verification.axe_score_after}/100
                               </span>
                             )}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Attempt History (V2 Bounded Repair Loop) */}
+                      {attemptHistory?.[v.id] && attemptHistory[v.id].length > 0 && (
+                        <div data-testid={`attempt-history-${v.id}`}>
+                          <div className="text-xs text-muted font-medium mb-2">
+                            Repair attempt history ({attemptHistory[v.id].length})
+                          </div>
+                          <div className="flex flex-col gap-2">
+                            {attemptHistory[v.id].map((att) => (
+                              <div
+                                key={att.attempt_id}
+                                className="p-3 border border-line bg-paper rounded-[4px] flex flex-col gap-1.5 text-xs"
+                              >
+                                <div className="flex items-center justify-between gap-2 flex-wrap">
+                                  <span className="font-mono font-semibold text-ink">
+                                    Attempt #{att.attempt_number}
+                                  </span>
+                                  <div className="flex items-center gap-2">
+                                    {att.failure_category && (
+                                      <span className="px-1.5 py-0.5 rounded bg-coral/10 text-coral font-mono text-[10px]">
+                                        {att.failure_category}
+                                      </span>
+                                    )}
+                                    <span
+                                      className={`px-1.5 py-0.5 rounded font-mono text-[10px] ${
+                                        att.verified
+                                          ? 'bg-emerald/10 text-emerald'
+                                          : 'bg-amber/10 text-amber'
+                                      }`}
+                                    >
+                                      {att.verified ? 'VERIFIED' : 'FAILED'}
+                                    </span>
+                                  </div>
+                                </div>
+                                {att.failure_reason && (
+                                  <p className="text-[11px] text-muted">{att.failure_reason}</p>
+                                )}
+                                {(att.checks_passed.length > 0 || att.checks_failed.length > 0) && (
+                                  <div className="flex items-center gap-2 flex-wrap text-[10px] font-mono text-muted">
+                                    {att.checks_passed.map((c) => (
+                                      <span key={c} className="text-emerald">✓ {c}</span>
+                                    ))}
+                                    {att.checks_failed.map((c) => (
+                                      <span key={c} className="text-coral">✗ {c}</span>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            ))}
                           </div>
                         </div>
                       )}

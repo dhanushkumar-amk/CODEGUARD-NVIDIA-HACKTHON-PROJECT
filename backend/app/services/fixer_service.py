@@ -274,6 +274,9 @@ def build_fix_prompt(
     diagnosed: DiagnosedViolation,
     context: Dict[str, Any],
     guidance: Optional[Any] = None,
+    previous_attempt: Optional[ProposedFix] = None,
+    failure_category: Optional[str] = None,
+    failure_reason: Optional[str] = None,
 ) -> Tuple[str, str]:
     """
     Constructs the system prompt and user prompt for Nemotron Ultra fix generation,
@@ -320,6 +323,19 @@ def build_fix_prompt(
         if guidance_text:
             guidance_section = f"\n{guidance_text}\n"
 
+    feedback_section = ""
+    if previous_attempt or failure_category or failure_reason:
+        prev_diff = previous_attempt.diff if previous_attempt else ""
+        feedback_section = f"""
+VERIFIER FEEDBACK FROM PREVIOUS ATTEMPT (MUST ADDRESS IN THIS REVISION):
+- Failure Category: {failure_category or 'VERIFICATION_FAILED'}
+- Failure Reason: {failure_reason or 'Previous patch did not pass sandbox verification.'}
+- Previous Attempt Diff:
+```diff
+{prev_diff}
+```
+"""
+
     user_prompt = f"""Generate an accessible remediation patch for this defect:
 
 VIOLATION METADATA:
@@ -333,7 +349,7 @@ ROOT CAUSE & REMEDIATION STRATEGY:
 - Root Cause: {diagnosed.root_cause}
 - Fix Strategy: {diagnosed.fix_strategy}
 - User Impact: {diagnosed.user_impact}
-{guidance_section}
+{guidance_section}{feedback_section}
 SURROUNDING FILE CONTEXT:
 ```tsx
 {context.get('context', '')}
@@ -515,6 +531,9 @@ async def generate_fix(
     diagnosed: DiagnosedViolation,
     repo_path: str,
     scan_id: str,
+    previous_attempt: Optional[ProposedFix] = None,
+    failure_category: Optional[str] = None,
+    failure_reason_feedback: Optional[str] = None,
 ) -> ProposedFix:
     """
     Generates a validated code patch for a diagnosed violation.
@@ -573,7 +592,14 @@ async def generate_fix(
             grounding_sources=grounding_sources,
         )
 
-    system_prompt, user_prompt = build_fix_prompt(diagnosed, context, guidance=guidance)
+    system_prompt, user_prompt = build_fix_prompt(
+        diagnosed,
+        context,
+        guidance=guidance,
+        previous_attempt=previous_attempt,
+        failure_category=failure_category,
+        failure_reason=failure_reason_feedback,
+    )
     model_choice = getattr(settings, "FIX_GENERATION_MODEL", "ultra").lower()
 
     raw_response = ""

@@ -19,8 +19,8 @@ import {
   Loader2,
   Globe,
 } from 'lucide-react';
-import { getReport, createRemediationPR } from '../api/client';
-import { ScanReport, CreatePRResponse } from '../types';
+import { getReport, createRemediationPR, verifyBundle, approveBundle } from '../api/client';
+import { ScanReport, CreatePRResponse, BundleVerifyResponse } from '../types';
 import { Button } from '../components/Button';
 import { Badge } from '../components/Badge';
 import { ScoreReadout } from '../components/ScoreReadout';
@@ -39,6 +39,73 @@ export const Report: React.FC = () => {
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
   const [prResult, setPrResult] = useState<CreatePRResponse | null>(null);
   const [toast, setToast] = useState<ToastData | null>(null);
+  const [selectedAttemptIds, setSelectedAttemptIds] = useState<string[]>([]);
+  const [isVerifyingBundle, setIsVerifyingBundle] = useState<boolean>(false);
+  const [bundleVerifyResult, setBundleVerifyResult] = useState<BundleVerifyResponse | null>(null);
+  const [isApprovingBundle, setIsApprovingBundle] = useState<boolean>(false);
+  const [bundleApproved, setBundleApproved] = useState<boolean>(false);
+
+  const handleToggleAttempt = (attemptId: string) => {
+    setSelectedAttemptIds((prev) =>
+      prev.includes(attemptId) ? prev.filter((id) => id !== attemptId) : [...prev, attemptId]
+    );
+    setBundleVerifyResult(null);
+    setBundleApproved(false);
+  };
+
+  const handleVerifyBundle = async () => {
+    if (!report || !report.scan_id || selectedAttemptIds.length === 0 || isVerifyingBundle) return;
+    setIsVerifyingBundle(true);
+    setBundleVerifyResult(null);
+    setBundleApproved(false);
+    try {
+      const res = await verifyBundle(report.scan_id, selectedAttemptIds);
+      setBundleVerifyResult(res);
+      if (res.bundle_verified) {
+        setToast({
+          type: 'success',
+          message: 'Bundle Verified!',
+          detail: `All ${selectedAttemptIds.length} selected patch(es) apply cleanly with zero regressions.`,
+        });
+      } else {
+        setToast({
+          type: 'error',
+          message: 'Bundle Conflict Detected',
+          detail: res.error || res.conflicts.join('; ') || 'Selected patches conflicted in sandbox.',
+        });
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Bundle verification failed';
+      setToast({ type: 'error', message: 'Bundle Verification Error', detail: msg });
+    } finally {
+      setIsVerifyingBundle(false);
+    }
+  };
+
+  const handleApproveBundle = async () => {
+    if (!report || !bundleVerifyResult?.bundle_verified || isApprovingBundle) return;
+    setIsApprovingBundle(true);
+    try {
+      const res = await approveBundle(
+        report.scan_id,
+        bundleVerifyResult.bundle_hash,
+        report.source_commit_sha ?? bundleVerifyResult.source_commit_sha
+      );
+      if (res.approved) {
+        setBundleApproved(true);
+        setToast({
+          type: 'success',
+          message: 'Bundle Approved',
+          detail: 'Approval locked to verified bundle hash and source commit.',
+        });
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Approval failed';
+      setToast({ type: 'error', message: 'Approval Failed', detail: msg });
+    } finally {
+      setIsApprovingBundle(false);
+    }
+  };
 
   const handleCreatePR = async () => {
     if (!report || !report.scan_id || isCreatingPr) return;
@@ -51,7 +118,15 @@ export const Report: React.FC = () => {
     });
 
     try {
-      const result = await createRemediationPR(report.scan_id, report.repo_url);
+      const result =
+        bundleApproved && bundleVerifyResult
+          ? await createRemediationPR(
+              report.scan_id,
+              report.repo_url,
+              bundleVerifyResult.bundle_hash,
+              report.source_commit_sha ?? bundleVerifyResult.source_commit_sha
+            )
+          : await createRemediationPR(report.scan_id, report.repo_url);
       setPrResult(result);
       if (result.status === 'success' && result.pr_url) {
         setToast({
@@ -124,6 +199,20 @@ export const Report: React.FC = () => {
         if (isMounted) {
           setReport(data);
           setError(null);
+          const initialIds: string[] = [];
+          if (data.attempt_history) {
+            Object.values(data.attempt_history).forEach((list) => {
+              const verifiedAtt = list.slice().reverse().find((a) => a.verified);
+              if (verifiedAtt) initialIds.push(verifiedAtt.attempt_id);
+            });
+          } else if (data.unified_records) {
+            data.unified_records.forEach((rec) => {
+              if (rec.final_status === 'fixed_and_verified' && rec.fix?.fix_id) {
+                initialIds.push(rec.fix.fix_id);
+              }
+            });
+          }
+          setSelectedAttemptIds(initialIds);
         }
       })
       .catch((err: unknown) => {
@@ -269,6 +358,15 @@ export const Report: React.FC = () => {
           <p className="text-xs text-muted font-mono mt-1">
             Scan ID: <span className="text-ink">{report.scan_id}</span> &bull;{' '}
             Branch: <span className="text-ink">{report.branch || 'main'}</span>
+            {report.source_commit_sha && (
+              <>
+                {' '}
+                &bull; Commit:{' '}
+                <span className="text-ink" data-testid="source-commit-sha">
+                  {report.source_commit_sha.slice(0, 7)}
+                </span>
+              </>
+            )}
           </p>
         </div>
 
@@ -482,6 +580,9 @@ export const Report: React.FC = () => {
               fallbackViolations={report.violations}
               fallbackFixes={report.fixes}
               fallbackVerifications={report.verification_results}
+              attemptHistory={report.attempt_history}
+              selectedAttemptIds={selectedAttemptIds}
+              onToggleAttempt={handleToggleAttempt}
             />
           </section>
         </>
@@ -663,6 +764,32 @@ export const Report: React.FC = () => {
                 Scan another repo
               </Button>
             </Link>
+            {selectedAttemptIds.length > 0 && !prResult?.pr_url && (
+              <>
+                <Button
+                  variant="secondary"
+                  size="md"
+                  onClick={handleVerifyBundle}
+                  disabled={isVerifyingBundle}
+                  data-testid="verify-bundle-btn"
+                >
+                  {isVerifyingBundle
+                    ? 'Verifying bundle...'
+                    : `Verify bundle (${selectedAttemptIds.length})`}
+                </Button>
+                {bundleVerifyResult?.bundle_verified && !bundleApproved && (
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    onClick={handleApproveBundle}
+                    disabled={isApprovingBundle}
+                    data-testid="approve-bundle-btn"
+                  >
+                    {isApprovingBundle ? 'Approving...' : 'Approve bundle'}
+                  </Button>
+                )}
+              </>
+            )}
             {prResult?.status === 'success' && prResult.pr_url ? (
               <a
                 href={prResult.pr_url}

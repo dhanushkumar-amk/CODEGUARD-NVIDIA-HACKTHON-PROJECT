@@ -135,14 +135,53 @@ export interface ScoreImprovement {
   improvement_points: number;
 }
 
+export interface AttemptHistoryItem {
+  attempt_id: string;
+  violation_id: string;
+  attempt_number: number;
+  source_commit_sha?: string | null;
+  file: string;
+  diff: string;
+  explanation: string;
+  status: string;
+  failure_category?: string | null;
+  failure_reason?: string | null;
+  verified?: boolean | null;
+  axe_score_before?: number | null;
+  axe_score_after?: number | null;
+  checks_passed: string[];
+  checks_failed: string[];
+  checks_skipped: string[];
+}
+
+export interface BundleVerifyResponse {
+  scan_id: string;
+  bundle_hash: string;
+  source_commit_sha?: string | null;
+  bundle_verified: boolean;
+  axe_score_after?: number | null;
+  conflicts: string[];
+  error?: string | null;
+}
+
+export interface BundleApproveResponse {
+  scan_id: string;
+  bundle_hash: string;
+  source_commit_sha?: string | null;
+  approved: boolean;
+  approved_at: string;
+}
+
 export interface ScanReport {
   scan_id: string;
   repo_url: string;
   branch: string;
+  source_commit_sha?: string | null;
   violations: Violation[];
   fixes: ProposedFix[];
   verification_results: VerificationResult[];
   unified_records?: UnifiedViolationRecord[];
+  attempt_history?: Record<string, AttemptHistoryItem[]>;
   overall_score_before?: number | null;
   overall_score_after?: number | null;
   overall_improvement?: ScoreImprovement | null;
@@ -189,4 +228,6 @@ export interface CreatePRResponse {
   files_changed?: number;
   status: 'success' | 'failed';
   error?: string;
+  draft?: boolean;
+  idempotent?: boolean;
 }

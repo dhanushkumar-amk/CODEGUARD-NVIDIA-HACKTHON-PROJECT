@@ -1,5 +1,7 @@
 import axios from 'axios';
 import {
+  BundleApproveResponse,
+  BundleVerifyResponse,
   CreatePRResponse,
   ProposedFix,
   ScanReport,
@@ -57,14 +59,50 @@ export async function getReport(scanId: string): Promise<ScanReport> {
   return response.data;
 }
 
-/** Create a GitHub remediation branch and open a pull request */
+/** Verify a selected bundle of patches together in a fresh sandbox */
+export async function verifyBundle(
+  scanId: string,
+  attemptIds: string[]
+): Promise<BundleVerifyResponse> {
+  const response = await apiClient.post<BundleVerifyResponse>(
+    `/api/report/${scanId}/verify-bundle`,
+    { attempt_ids: attemptIds }
+  );
+  return response.data;
+}
+
+/** Explicitly approve a verified patch bundle for a pinned commit SHA */
+export async function approveBundle(
+  scanId: string,
+  bundleHash: string,
+  sourceCommitSha?: string | null
+): Promise<BundleApproveResponse> {
+  const response = await apiClient.post<BundleApproveResponse>(
+    `/api/report/${scanId}/approve-bundle`,
+    {
+      bundle_hash: bundleHash,
+      source_commit_sha: sourceCommitSha ?? null,
+      confirmed: true,
+    }
+  );
+  return response.data;
+}
+
+/** Create a GitHub remediation branch and open a draft pull request */
 export async function createRemediationPR(
   scanId: string,
-  repoUrl?: string
+  repoUrl?: string,
+  bundleHash?: string,
+  sourceCommitSha?: string | null
 ): Promise<CreatePRResponse> {
+  const body: Record<string, unknown> = {};
+  if (repoUrl) body.repo_url = repoUrl;
+  if (bundleHash) body.bundle_hash = bundleHash;
+  if (sourceCommitSha) body.source_commit_sha = sourceCommitSha;
+
   const response = await apiClient.post<CreatePRResponse>(
     `/api/report/${scanId}/create-pr`,
-    repoUrl ? { repo_url: repoUrl } : {}
+    body
   );
   return response.data;
 }

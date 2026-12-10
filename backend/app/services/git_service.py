@@ -343,6 +343,23 @@ def get_repo_metadata(repo_path: str) -> Dict[str, Any]:
     }
 
 
+def get_repo_commit_sha(repo_path: str) -> Optional[str]:
+    """Return the HEAD commit SHA for a cloned repository, or None if unavailable."""
+    repo = None
+    try:
+        repo = git.Repo(repo_path)
+        return repo.head.commit.hexsha
+    except Exception as exc:
+        logger.warning(f"Could not resolve HEAD commit SHA for {repo_path}: {exc}")
+        return None
+    finally:
+        if repo is not None:
+            try:
+                repo.close()
+            except Exception:
+                pass
+
+
 def cleanup_repo(scan_id: str) -> None:
     """
     Safely delete the temporary clone directory for a scan_id to free disk space.

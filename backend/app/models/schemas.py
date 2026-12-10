@@ -34,6 +34,51 @@ class ViolationCategory(str, Enum):
     OTHER = "OTHER"
 
 
+class FailureCategory(str, Enum):
+    PATCH_APPLY_FAILED = "PATCH_APPLY_FAILED"
+    SYNTAX_OR_BUILD_ERROR = "SYNTAX_OR_BUILD_ERROR"
+    TARGET_VIOLATION_PERSISTS = "TARGET_VIOLATION_PERSISTS"
+    NEW_REGRESSION_INTRODUCED = "NEW_REGRESSION_INTRODUCED"
+    TEST_SUITE_FAILED = "TEST_SUITE_FAILED"
+    SANDBOX_UNAVAILABLE = "SANDBOX_UNAVAILABLE"
+
+
+class RepairBrief(BaseModel):
+    """Typed brief produced by the Diagnosis Agent for the Repair Agent."""
+    finding_id: str = Field(description="Violation/finding identifier (e.g. 'viol_01')")
+    file: str = Field(description="Relative path to target file")
+    line_start: Optional[int] = Field(default=None, description="Start line of target element")
+    line_end: Optional[int] = Field(default=None, description="End line of target element")
+    wcag_criterion: Optional[str] = Field(default=None, description="WCAG 2.2 criterion")
+    root_cause: str = Field(description="Technical root cause of the defect")
+    affected_element: str = Field(description="Target element or selector")
+    user_impact: str = Field(description="Impact on assistive technology users")
+    fix_strategy: str = Field(description="Recommended remediation approach")
+    grounding_sources: List["GroundingSource"] = Field(default_factory=list)
+    constraints: List[str] = Field(
+        default_factory=lambda: [
+            "Make only the minimal change required",
+            "Preserve existing functionality, styles, and event handlers",
+        ]
+    )
+
+
+class PatchCandidate(BaseModel):
+    """Scoped patch candidate produced by the Repair Agent."""
+    finding_id: str
+    attempt_number: int = Field(default=1, ge=1)
+    file: str = Field(default="")
+    line_start: Optional[int] = Field(default=None)
+    line_end: Optional[int] = Field(default=None)
+    original_lines: str = Field(default="")
+    fixed_lines: str = Field(default="")
+    diff: str = Field(default="")
+    explanation_of_change: str = Field(default="")
+    failure_category: Optional[FailureCategory] = Field(default=None)
+    failure_reason: Optional[str] = Field(default=None)
+    status: str = Field(default="proposed")
+
+
 class PipelineStage(str, Enum):
     INIT = "init"
     CLONING = "cloning"
@@ -180,18 +225,71 @@ class ScoreImprovement(BaseModel):
     improvement_points: Optional[float] = Field(default=None, description="Absolute percentage points improved")
 
 
+class AttemptHistoryItem(BaseModel):
+    """Persisted patch attempt + verification evidence for a finding."""
+    attempt_id: str
+    violation_id: str
+    attempt_number: int
+    source_commit_sha: Optional[str] = None
+    file: str = ""
+    diff: str = ""
+    explanation: str = ""
+    status: str = "proposed"
+    failure_category: Optional[str] = None
+    failure_reason: Optional[str] = None
+    verified: Optional[bool] = None
+    axe_score_before: Optional[float] = None
+    axe_score_after: Optional[float] = None
+    checks_passed: List[str] = Field(default_factory=list)
+    checks_failed: List[str] = Field(default_factory=list)
+    checks_skipped: List[str] = Field(default_factory=list)
+
+
+class BundleVerifyRequest(BaseModel):
+    attempt_ids: List[str] = Field(description="Selected patch attempt or fix IDs to verify together")
+
+
+class BundleVerifyResponse(BaseModel):
+    scan_id: str
+    bundle_hash: str
+    source_commit_sha: Optional[str] = None
+    bundle_verified: bool
+    axe_score_after: Optional[float] = None
+    conflicts: List[str] = Field(default_factory=list)
+    error: Optional[str] = None
+
+
+class BundleApproveRequest(BaseModel):
+    bundle_hash: str
+    source_commit_sha: Optional[str] = None
+    confirmed: bool = True
+    approved_by: Optional[str] = "reviewer"
+
+
+class BundleApproveResponse(BaseModel):
+    scan_id: str
+    bundle_hash: str
+    source_commit_sha: Optional[str] = None
+    approved: bool
+    approved_at: datetime
+
+
 class ScanReport(BaseModel):
     """Comprehensive accessibility audit and verification report."""
     scan_id: str = Field(description="Unique scan job identifier")
     repo_url: str = Field(description="Repository URL that was audited")
     branch: str = Field(default="main", description="Git branch audited")
+    source_commit_sha: Optional[str] = Field(default=None, description="Pinned source commit SHA")
     violations: List[Violation] = Field(default_factory=list, description="List of detected violations (backward compat)")
-    fixes: List[ProposedFix] = Field(default_factory=list, description="List of synthesized fixes (backward compat)")
+    fixes: List[ProposedFix] = Field(default=list, description="List of synthesized fixes (backward compat)")
     verification_results: List[VerificationResult] = Field(
         default_factory=list, description="List of sandbox verification results (backward compat)"
     )
     unified_records: List[UnifiedViolationRecord] = Field(
         default_factory=list, description="Unified violation-fix-verification records"
+    )
+    attempt_history: Dict[str, List[AttemptHistoryItem]] = Field(
+        default_factory=dict, description="Per-violation patch attempt and verification history"
     )
     overall_score_before: Optional[float] = Field(default=None, description="Baseline repository accessibility score (0-100, None if sandbox unavailable)")
     overall_score_after: Optional[float] = Field(default=None, description="Post-remediation accessibility score (0-100, None if sandbox unavailable)")
