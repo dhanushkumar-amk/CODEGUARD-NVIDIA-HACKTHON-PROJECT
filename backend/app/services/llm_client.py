@@ -274,8 +274,8 @@ def _record_scan_usage(
 
 @retry(
     retry=retry_if_exception_type(TRANSIENT_EXCEPTIONS),
-    stop=stop_after_attempt(3),
-    wait=wait_exponential(multiplier=1, min=2, max=10),
+    stop=stop_after_attempt(2),
+    wait=wait_exponential(multiplier=0.5, min=0.5, max=3),
     before_sleep=before_sleep_log(logger, logging.WARNING),
     reraise=True,
 )
@@ -289,6 +289,7 @@ async def _execute_chat_completion(
         model=model_id,
         messages=messages,
         max_tokens=max_tokens,
+        timeout=getattr(settings, "LLM_FAST_TIMEOUT_SECONDS", 25.0),
     )
     if not response.choices:
         return ""
@@ -297,8 +298,8 @@ async def _execute_chat_completion(
 
 @retry(
     retry=retry_if_exception_type(TRANSIENT_EXCEPTIONS),
-    stop=stop_after_attempt(3),
-    wait=wait_exponential(multiplier=1, min=2, max=10),
+    stop=stop_after_attempt(2),
+    wait=wait_exponential(multiplier=0.5, min=0.5, max=3),
     before_sleep=before_sleep_log(logger, logging.WARNING),
     reraise=True,
 )
@@ -402,6 +403,7 @@ async def call_nemotron_fast(
         "model": model_id,
         "messages": messages,
         "max_tokens": max_tokens,
+        "timeout": getattr(settings, "LLM_FAST_TIMEOUT_SECONDS", 25.0),
     }
 
     if use_json_mode:
@@ -551,7 +553,7 @@ async def call_nemotron_ultra(
             model=model_id,
             messages=messages,
             max_tokens=max_tokens,
-            timeout=90.0,
+            timeout=getattr(settings, "LLM_ULTRA_TIMEOUT_SECONDS", 45.0),
         )
 
         input_tokens = 0

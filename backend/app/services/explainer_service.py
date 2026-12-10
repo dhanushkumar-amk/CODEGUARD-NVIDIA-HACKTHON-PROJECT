@@ -293,7 +293,7 @@ async def generate_all_explanations(scan_id: str) -> List[DiagnosedViolation]:
 
             async with progress_lock:
                 completed += 1
-                progress_pct = int((completed / total) * 100)
+                progress_pct = 55 + int((completed / total) * 9)
                 msg = f"Wrote explanations for {completed}/{total} violations"
 
                 try:
@@ -330,7 +330,7 @@ async def generate_all_explanations(scan_id: str) -> List[DiagnosedViolation]:
         await broadcast_progress(
             scan_id=scan_id,
             stage="explaining",
-            progress=100,
+            progress=64,
             message=f"Plain English explanations generated for all {len(results)} violations.",
             data={"explained_count": len(results)},
         )

@@ -527,6 +527,18 @@ def _generate_unified_diff(file_path: str, original: str, fixed: str) -> str:
     return "\n".join(diff)
 
 
+def _has_ultra_budget(scan_id: str) -> bool:
+    """Return True if Ultra is enabled and scan still has budget & calls remaining."""
+    if not getattr(settings, "ULTRA_ENABLED", True):
+        return False
+    usage = get_scan_usage_stats(scan_id)
+    calls = usage.get("ultra_calls", 0) + usage.get("in_flight_ultra", 0)
+    spent = usage.get("ultra_cost_usd", 0.0)
+    max_calls = getattr(settings, "ULTRA_MAX_CALLS_PER_SCAN", 10)
+    budget = getattr(settings, "ULTRA_BUDGET_USD_PER_SCAN", 0.05)
+    return calls < max_calls and spent < budget
+
+
 async def generate_fix(
     diagnosed: DiagnosedViolation,
     repo_path: str,
@@ -614,9 +626,16 @@ async def generate_fix(
     is_valid = False
     failure_reason: Optional[str] = None
 
+    # Revision attempts with verifier feedback get Ultra priority when budget remains;
+    # initial fixes obey FIX_GENERATION_MODEL (fast-first by default) without wasted Ultra hops.
+    prefer_ultra = (
+        (model_choice == "ultra" or previous_attempt is not None)
+        and _has_ultra_budget(scan_id)
+    )
+
     try:
-        if model_choice == "ultra":
-            # Default straight to Nemotron Ultra for high-stakes code accuracy
+        if prefer_ultra:
+            # High-reasoning Ultra path (only entered while Ultra budget remains)
             try:
                 raw_response = await call_nemotron_ultra(
                     prompt=user_prompt,
@@ -629,12 +648,14 @@ async def generate_fix(
                 if not is_valid:
                     logger.debug(f"Ultra output invalid for {diagnosed.id}; raw preview: {raw_response[:200]}")
             except UltraBudgetExceededError as budget_err:
-                logger.warning(f"Ultra budget exceeded for scan {scan_id}; attempting fast model escalation: {budget_err}")
-                raw_response = await call_with_escalation(
+                logger.warning(f"Ultra budget exceeded for scan {scan_id}; falling back to fast model: {budget_err}")
+                from app.services.llm_client import call_nemotron_fast
+                raw_response = await call_nemotron_fast(
                     prompt=user_prompt,
                     system_prompt=system_prompt,
+                    max_tokens=1500,
+                    response_format="json",
                     scan_id=scan_id,
-                    quality_check=lambda r: validate_fix_output(r, expected_original),
                 )
                 parsed_json = _extract_json_fix(raw_response)
                 is_valid = validate_fix_output(parsed_json, expected_original) if parsed_json else False
@@ -643,7 +664,7 @@ async def generate_fix(
                 failure_reason = f"Nemotron Ultra inference error: {ultra_err}"
 
         else:
-            # Escalation mode: fast model first, escalate to Ultra on validation failure
+            # Low-latency Fast-First path: Fast model first, escalating to Ultra only if validation fails
             raw_response = await call_with_escalation(
                 prompt=user_prompt,
                 system_prompt=system_prompt,
@@ -667,19 +688,30 @@ async def generate_fix(
                 "And ensure 'fixed_lines' has balanced brackets/tags and is non-empty. "
                 "Respond ONLY with a valid JSON object."
             )
-            try:
-                raw_response = await call_nemotron_ultra(
-                    prompt=retry_prompt,
-                    system_prompt=system_prompt,
-                    max_tokens=1500,
-                    scan_id=scan_id,
-                )
-            except UltraBudgetExceededError:
+            if prefer_ultra and _has_ultra_budget(scan_id):
+                try:
+                    raw_response = await call_nemotron_ultra(
+                        prompt=retry_prompt,
+                        system_prompt=system_prompt,
+                        max_tokens=1500,
+                        scan_id=scan_id,
+                    )
+                except UltraBudgetExceededError:
+                    from app.services.llm_client import call_nemotron_fast
+                    raw_response = await call_nemotron_fast(
+                        prompt=retry_prompt,
+                        system_prompt=system_prompt,
+                        max_tokens=1500,
+                        response_format="json",
+                        scan_id=scan_id,
+                    )
+            else:
                 from app.services.llm_client import call_nemotron_fast
                 raw_response = await call_nemotron_fast(
                     prompt=retry_prompt,
                     system_prompt=system_prompt,
                     max_tokens=1500,
+                    response_format="json",
                     scan_id=scan_id,
                 )
             parsed_json = _extract_json_fix(raw_response)
@@ -817,38 +849,20 @@ async def generate_all_fixes(scan_id: str) -> List[ProposedFix]:
         update_scan(scan_id, fixes=all_fixes, status="fixed")
         return all_fixes
 
-    # Check remaining Ultra budget
-    usage = get_scan_usage_stats(scan_id)
-    spent = usage.get("ultra_cost_usd", 0.0)
-    budget = getattr(settings, "ULTRA_BUDGET_USD_PER_SCAN", 0.05)
+    model_mode = getattr(settings, "FIX_GENERATION_MODEL", "fast").lower()
+    fast_limit = max(1, getattr(settings, "LLM_CONCURRENCY_FAST", 8))
+    ultra_limit = max(1, getattr(settings, "LLM_CONCURRENCY_ULTRA", 4))
+    has_budget = _has_ultra_budget(scan_id)
 
-    if spent >= budget:
-        logger.warning(
-            f"Ultra budget already reached for scan {scan_id} (${spent:.4f} >= ${budget:.4f}). "
-            "Fixes cannot be synthesized with Ultra."
+    # Note: do NOT fail all fixes when Ultra budget is already exceeded;
+    # fast model escalation/generation handles remaining fixes cheaply & quickly.
+    if model_mode == "ultra" and not has_budget:
+        logger.info(
+            f"Ultra budget reached for scan {scan_id}; routing fix synthesis via Fast tier ({fast_limit}x concurrency)."
         )
-        budget_failed_fixes = [
-            ProposedFix(
-                fix_id=f"fix_{v.id}",
-                violation_id=v.id,
-                file=v.file,
-                line_start=v.line or 1,
-                line_end=v.line or 1,
-                original_lines=v.context_snippet or "",
-                fixed_lines="",
-                diff="",
-                explanation_of_change="",
-                confidence="low",
-                status="failed",
-                failure_reason=f"Per-scan Ultra budget limit (${budget:.4f}) reached.",
-            )
-            for v in eligible_violations
-        ]
-        all_fixes = budget_failed_fixes + skipped_fixes
-        update_scan(scan_id, fixes=all_fixes, status="fixed")
-        return all_fixes
 
-    semaphore = asyncio.Semaphore(2)  # Ultra limit 2 concurrent requests
+    concurrency = ultra_limit if (model_mode == "ultra" and has_budget) else fast_limit
+    semaphore = asyncio.Semaphore(concurrency)
     completed = 0
     progress_lock = asyncio.Lock()
     generated_fixes: List[ProposedFix] = []
@@ -864,7 +878,8 @@ async def generate_all_fixes(scan_id: str) -> List[ProposedFix]:
 
             async with progress_lock:
                 completed += 1
-                progress_pct = int((completed / total_eligible) * 100)
+                # Smooth monotonic progress across overall pipeline range (65% -> 79%)
+                progress_pct = 65 + int((completed / total_eligible) * 14)
                 msg = f"Generated {completed}/{total_eligible} fixes"
 
                 try:
@@ -905,7 +920,7 @@ async def generate_all_fixes(scan_id: str) -> List[ProposedFix]:
         await broadcast_progress(
             scan_id=scan_id,
             stage="generating_fixes",
-            progress=100,
+            progress=80,
             message=f"Code-fix synthesis complete: {proposed_count}/{len(all_fixes)} patches proposed.",
             data={
                 "total_fixes": len(all_fixes),

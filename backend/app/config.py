@@ -27,9 +27,13 @@ class Settings(BaseSettings):
     ULTRA_MAX_CALLS_PER_SCAN: int = 10
     ULTRA_BUDGET_USD_PER_SCAN: float = 0.05
     ULTRA_ENABLED: bool = True
-    DIAGNOSIS_TOP_N: int = 15
-    FIX_GENERATION_MODEL: str = "ultra"
+    DIAGNOSIS_TOP_N: int = 5
+    FIX_GENERATION_MODEL: str = "fast"
     FIX_MIN_SEVERITY: str = "medium"
+    LLM_CONCURRENCY_FAST: int = 8
+    LLM_CONCURRENCY_ULTRA: int = 4
+    LLM_FAST_TIMEOUT_SECONDS: float = 25.0
+    LLM_ULTRA_TIMEOUT_SECONDS: float = 45.0
 
     # Sandbox Infrastructure Configuration (Docker / Local Container Isolation)
     SANDBOX_PROVIDER: str = "docker"  # Options: 'docker' or 'modal'

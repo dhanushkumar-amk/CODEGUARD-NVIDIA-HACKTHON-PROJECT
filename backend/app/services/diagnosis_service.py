@@ -471,14 +471,25 @@ async def diagnose_all(scan_id: str, top_n: Optional[int] = None) -> List[Diagno
     )
 
     total_violations = len(sorted_violations)
-    semaphore = asyncio.Semaphore(2)  # Ultra is slower; limit to 2 concurrent calls
+    ultra_limit = max(1, getattr(settings, "LLM_CONCURRENCY_ULTRA", 4))
+    semaphore = asyncio.Semaphore(ultra_limit)
     completed_count = 0
     progress_lock = asyncio.Lock()
     diagnosed_results: List[DiagnosedViolation] = []
 
     async def _diagnose_task(v: Violation) -> DiagnosedViolation:
         nonlocal completed_count
-        async with semaphore:
+        rank = v.priority_rank if v.priority_rank is not None else 9999
+        if rank <= threshold:
+            async with semaphore:
+                result = await diagnose_violation(
+                    violation=v,
+                    repo_path=repo_path,
+                    scan_id=scan_id,
+                    top_n=threshold,
+                )
+        else:
+            # Below threshold skips semaphore completely and uses instant WCAG templates
             result = await diagnose_violation(
                 violation=v,
                 repo_path=repo_path,
@@ -486,29 +497,29 @@ async def diagnose_all(scan_id: str, top_n: Optional[int] = None) -> List[Diagno
                 top_n=threshold,
             )
 
-            async with progress_lock:
-                completed_count += 1
-                progress_pct = int((completed_count / total_violations) * 100)
-                msg = f"Diagnosed {completed_count}/{total_violations} violations (source={result.diagnosis_source})"
+        async with progress_lock:
+            completed_count += 1
+            progress_pct = 45 + int((completed_count / total_violations) * 10)
+            msg = f"Diagnosed {completed_count}/{total_violations} violations (source={result.diagnosis_source})"
 
-                try:
-                    from app.routers.websocket import broadcast_progress
-                    await broadcast_progress(
-                        scan_id=scan_id,
-                        stage="diagnosing",
-                        progress=progress_pct,
-                        message=msg,
-                        data={
-                            "diagnosed_count": completed_count,
-                            "total_count": total_violations,
-                            "latest_violation_id": v.id,
-                            "latest_diagnosis_source": result.diagnosis_source,
-                        },
-                    )
-                except Exception as ws_err:
-                    logger.debug(f"Progress streaming skipped: {ws_err}")
+            try:
+                from app.routers.websocket import broadcast_progress
+                await broadcast_progress(
+                    scan_id=scan_id,
+                    stage="diagnosing",
+                    progress=progress_pct,
+                    message=msg,
+                    data={
+                        "diagnosed_count": completed_count,
+                        "total_count": total_violations,
+                        "latest_violation_id": v.id,
+                        "latest_diagnosis_source": result.diagnosis_source,
+                    },
+                )
+            except Exception as ws_err:
+                logger.debug(f"Progress streaming skipped: {ws_err}")
 
-            return result
+        return result
 
     tasks = [_diagnose_task(v) for v in sorted_violations]
     diagnosed_results = await asyncio.gather(*tasks, return_exceptions=False)
@@ -526,7 +537,7 @@ async def diagnose_all(scan_id: str, top_n: Optional[int] = None) -> List[Diagno
         await broadcast_progress(
             scan_id=scan_id,
             stage="diagnosing",
-            progress=100,
+            progress=55,
             message=f"Root-cause diagnosis complete for all {len(diagnosed_results)} violations.",
             data={"diagnosed_count": len(diagnosed_results)},
         )
