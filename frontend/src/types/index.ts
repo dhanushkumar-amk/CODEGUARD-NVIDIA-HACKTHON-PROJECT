@@ -90,7 +90,14 @@ export interface ProposedFix {
   grounding_sources?: GroundingSource[];
 }
 
+export interface RepairAttempt {
+  number: number;
+  outcome: string;
+  reason?: string | null;
+}
+
 export interface VerificationResult {
+  attempts?: RepairAttempt[];
   fix_id: string;
   violation_id?: string | null;
   axe_score_before?: number | null;
@@ -230,4 +237,11 @@ export interface CreatePRResponse {
   error?: string;
   draft?: boolean;
   idempotent?: boolean;
+}
+
+export interface EvidenceView {
+  panels: Array<{
+    type: 'FindingList' | 'PatchDiff' | 'VerificationEvidence' | 'AttemptTimeline';
+    finding_ids: string[];
+  }>;
 }

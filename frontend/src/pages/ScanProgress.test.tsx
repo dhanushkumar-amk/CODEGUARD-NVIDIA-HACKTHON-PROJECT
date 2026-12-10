@@ -48,9 +48,9 @@ describe('ScanProgress Page', () => {
       </MemoryRouter>
     );
 
-    // Timeline step for 'scan' should be highlighted
-    const scanStep = screen.getByTestId('timeline-step-scan');
-    expect(scanStep).toBeInTheDocument();
+    // Software Factory diagram and active stage label should render cleanly
+    expect(screen.getByTestId('harnessed-loop-visualization')).toBeInTheDocument();
+    expect(screen.getByText('1 DETECT')).toBeInTheDocument();
     expect(screen.getByTestId('active-stage-label')).toHaveTextContent('Scanning Accessibility Rules');
     expect(screen.getByTestId('live-stage-message')).toHaveTextContent('Scanned 3/6 chunks — 4 violations found so far');
 
@@ -58,7 +58,7 @@ describe('ScanProgress Page', () => {
     expect(screen.getByTestId('violations-counter')).toHaveTextContent('4');
   });
 
-  it('progress bar reflects the progress value from messages', () => {
+  it('live telemetry and harnessed loop reflect the progress value from messages', () => {
     vi.spyOn(scanHook, 'useScanProgress').mockReturnValue({
       stage: 'fixing',
       progress: 75,
@@ -83,7 +83,8 @@ describe('ScanProgress Page', () => {
     );
 
     expect(screen.getByTestId('progress-percentage')).toHaveTextContent('75%');
-    expect(screen.getByTestId('progress-bar-fill')).toBeInTheDocument();
+    expect(screen.getByTestId('harnessed-loop-visualization')).toBeInTheDocument();
+    expect(screen.getByTestId('harnessed-loop-progress')).toHaveTextContent('75%');
   });
 
   it('"complete" stage triggers smooth auto-navigation to the report page', () => {

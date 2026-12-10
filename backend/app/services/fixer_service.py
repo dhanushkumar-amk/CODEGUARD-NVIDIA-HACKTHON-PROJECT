@@ -534,6 +534,7 @@ async def generate_fix(
     previous_attempt: Optional[ProposedFix] = None,
     failure_category: Optional[str] = None,
     failure_reason_feedback: Optional[str] = None,
+    verification_feedback: Optional[str] = None,
 ) -> ProposedFix:
     """
     Generates a validated code patch for a diagnosed violation.
@@ -600,6 +601,12 @@ async def generate_fix(
         failure_category=failure_category,
         failure_reason=failure_reason_feedback,
     )
+    if verification_feedback:
+        user_prompt += (
+            "\n\nThe previous patch failed verification. Generate a different fix "
+            "against the original source, preserving unrelated behavior. "
+            f"Verifier outcome: {verification_feedback}"
+        )
     model_choice = getattr(settings, "FIX_GENERATION_MODEL", "ultra").lower()
 
     raw_response = ""

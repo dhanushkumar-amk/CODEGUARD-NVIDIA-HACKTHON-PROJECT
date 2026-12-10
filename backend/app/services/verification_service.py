@@ -14,6 +14,7 @@ from app.config import settings
 from app.models.schemas import (
     PipelineStage,
     ProposedFix,
+    RepairAttempt,
     ScanReport,
     VerificationResult,
     Violation,
@@ -48,6 +49,7 @@ async def _notify_verification_progress(
     scan_id: str,
     progress: int,
     message: str,
+    data: Optional[Dict[str, Any]] = None,
 ) -> None:
     """Helper to broadcast WebSocket progress for verification stages."""
     try:
@@ -58,6 +60,7 @@ async def _notify_verification_progress(
             stage=PipelineStage.VERIFYING.value,
             progress=progress,
             message=message,
+            data=data,
         )
     except Exception as exc:
         logger.debug(f"Failed to broadcast verification progress for {scan_id}: {exc}")
@@ -286,16 +289,17 @@ async def verify_single_fix(
             tests_passed = None
 
         # 5. Determine verification verdict
-        score_improved = after_score > baseline
         violation_cleared = (not still_present) and (after_score >= baseline)
-        no_regressions = (tests_passed is None) or (tests_passed is True)
+        no_regressions = test_status in {"passed", "no_tests_found"}
 
-        verified = (score_improved or violation_cleared) and no_regressions
+        verified = violation_cleared and no_regressions
 
         reason: Optional[str] = None
         if not verified:
             if tests_passed is False:
                 reason = "regression_tests_failed"
+            elif not no_regressions:
+                reason = "regression_tests_inconclusive"
             elif still_present:
                 reason = "violation_still_present_in_audit"
             elif after_score < baseline:
@@ -398,21 +402,72 @@ async def verify_all_fixes(scan_id: str) -> List[VerificationResult]:
     # Reserve 1 sandbox slot for active baseline sandbox to avoid quota exhaustion
     max_workers = max(1, settings.SANDBOX_MAX_CONCURRENT - 1)
     semaphore = asyncio.Semaphore(max_workers)
+    from app.services.fixer_service import generate_fix
+
+    diagnostic_records = {
+        item.id: item for item in (scan.get("diagnosed_violations") or [])
+    }
+    retry_feedback = {
+        "regression_tests_failed": "The repository regression tests failed.",
+        "violation_still_present_in_audit": "The target accessibility violation was still present.",
+        "accessibility_score_regressed": "The accessibility score declined.",
+    }
+    remaining_retries = 5
+    revision_slot = asyncio.Semaphore(1)
+    replacements: Dict[str, ProposedFix] = {}
     results: List[VerificationResult] = []
     completed_count = 0
     confirmed_count = 0
     failed_count = 0
     lock = asyncio.Lock()
 
-    async def verify_worker(fix: ProposedFix, index: int):
-        nonlocal completed_count, confirmed_count, failed_count
+    async def verify_worker(fix: ProposedFix):
+        nonlocal completed_count, confirmed_count, failed_count, remaining_retries
         async with semaphore:
-            res = await verify_single_fix(
-                fix=fix,
-                repo_path=repo_path,
-                scan_id=scan_id,
-                base_score=baseline_score,
-            )
+            attempts: List[RepairAttempt] = []
+
+            async def verify(candidate: ProposedFix, number: int) -> VerificationResult:
+                res = await verify_single_fix(candidate, repo_path, scan_id, baseline_score)
+                outcome = "verified" if res.verified else "unverified"
+                attempts.append(RepairAttempt(number=number, outcome=outcome, reason=res.reason))
+                await _notify_verification_progress(
+                    scan_id,
+                    int(10 + completed_count / total_count * 75),
+                    f"{candidate.file} · Attempt {number} {outcome}",
+                    {"repair_attempt": {"file": candidate.file, **attempts[-1].model_dump()}},
+                )
+                return res
+
+            res = await verify(fix, 1)
+            diagnosis = diagnostic_records.get(fix.violation_id)
+            feedback = retry_feedback.get(res.reason or "")
+            if not res.verified and diagnosis and feedback and remaining_retries:
+                remaining_retries -= 1
+                async with revision_slot:
+                    try:
+                        revised = await generate_fix(
+                            diagnosis, repo_path, scan_id, verification_feedback=feedback
+                        )
+                    except Exception:
+                        logger.exception("Could not revise fix %s", fix.fix_id)
+                        revised = None
+                if revised and revised.status == "proposed" and revised.diff != fix.diff:
+                    revision_result = await verify(revised, 2)
+                    if revision_result.verified:
+                        replacements[fix.fix_id] = revised
+                        res = revision_result
+                else:
+                    attempts.append(RepairAttempt(
+                        number=2, outcome="skipped", reason="No distinct valid revision"
+                    ))
+                    await _notify_verification_progress(
+                        scan_id,
+                        int(10 + completed_count / total_count * 75),
+                        f"{fix.file} · Revision produced no distinct valid patch",
+                        {"repair_attempt": {"file": fix.file, **attempts[-1].model_dump()}},
+                    )
+
+            res.attempts = attempts
             async with lock:
                 results.append(res)
                 completed_count += 1
@@ -420,17 +475,14 @@ async def verify_all_fixes(scan_id: str) -> List[VerificationResult]:
                     confirmed_count += 1
                 else:
                     failed_count += 1
-
-                progress_pct = int(10 + (completed_count / total_count) * 75)
-                msg = f"Verified {completed_count}/{total_count} fixes — {confirmed_count} confirmed, {failed_count} failed"
                 await _notify_verification_progress(
-                    scan_id=scan_id,
-                    progress=progress_pct,
-                    message=msg,
+                    scan_id,
+                    int(10 + completed_count / total_count * 75),
+                    f"Checked {completed_count}/{total_count} fixes · {confirmed_count} verified · {failed_count} unverified",
                 )
 
-    tasks = [verify_worker(fix, i + 1) for i, fix in enumerate(eligible_fixes)]
-    await asyncio.gather(*tasks)
+    await asyncio.gather(*(verify_worker(fix) for fix in eligible_fixes))
+    scan["fixes"] = [replacements.get(fix.fix_id, fix) for fix in all_fixes]
 
     # Save to state
     scan["verification_results"] = results

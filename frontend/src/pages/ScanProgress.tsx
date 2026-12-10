@@ -11,11 +11,11 @@ import {
   RotateCcw,
   Home as HomeIcon,
   DollarSign,
-  Activity,
 } from 'lucide-react';
 import { useScanProgress } from '../hooks/useScanProgress';
-import { StageTimeline } from '../components/StageTimeline';
+import { RepairAttempts } from '../components/RepairAttempts';
 import { LiveCounter } from '../components/LiveCounter';
+import { HarnessedLoopAnimation } from '../components/HarnessedLoopAnimation';
 import { Button } from '../components/Button';
 import { Badge } from '../components/Badge';
 import { getStageDisplayLabel } from '../constants/stageLabels';
@@ -28,6 +28,7 @@ export const ScanProgress: React.FC = () => {
     stage,
     progress,
     message,
+    data,
     violationsCount,
     currentCost,
     isConnected,
@@ -48,6 +49,9 @@ export const ScanProgress: React.FC = () => {
     }
   }, [isCompleted, scanId, navigate]);
 
+  const attempts = history.flatMap(({ data }) =>
+    data?.repair_attempt ? [data.repair_attempt] : []
+  ).reverse();
   const displayStageTitle = getStageDisplayLabel(stage);
   const isLlmActive =
     stage === 'diagnosing' ||
@@ -56,11 +60,11 @@ export const ScanProgress: React.FC = () => {
     stage === 'fixing';
 
   return (
-    <div className="max-w-4xl flex flex-col gap-6 py-4 text-left">
-      {/* Top Header Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-3 pb-3 border-b border-line">
-        <div>
-          <div className="flex items-center gap-2 mb-1.5">
+    <div className="w-full max-w-[1060px] mx-auto flex flex-col gap-5 py-4 text-left">
+      {/* Minimal Header with single-line live stage telemetry */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-4 border-b border-line">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 mb-1.5 flex-wrap">
             <span className="text-[11px] font-mono uppercase tracking-[0.08em] text-muted">
               Autonomous remediation loop
             </span>
@@ -86,15 +90,48 @@ export const ScanProgress: React.FC = () => {
 
           <h1 className="text-xl sm:text-2xl font-bold font-sans text-ink flex items-center gap-2">
             <Shield className="text-primary shrink-0" size={20} />
-            <span>Auditing scan:</span>
+            <span>Accessibility audit</span>
             <span className="font-mono text-primary text-base sm:text-xl font-medium truncate max-w-xs sm:max-w-md">
               {scanId}
             </span>
           </h1>
+
+          {/* Inline single-line stage status (no heavy progress box) */}
+          <div className="mt-2 flex items-center gap-2 flex-wrap text-xs">
+            {isCompleted ? (
+              <CheckCircle2 size={14} className="text-emerald shrink-0" />
+            ) : (
+              <Loader2 size={14} className="animate-spin text-primary shrink-0" />
+            )}
+            <span
+              data-testid="active-stage-label"
+              className="font-semibold text-ink"
+            >
+              {displayStageTitle}
+            </span>
+            {isLlmActive && (
+              <span className="inline-flex items-center px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono uppercase tracking-[0.08em] font-medium bg-primary/10 text-primary border border-primary/20">
+                Nemotron
+              </span>
+            )}
+            <span className="text-line">&bull;</span>
+            <span
+              data-testid="live-stage-message"
+              className="font-mono text-muted truncate max-w-xl"
+            >
+              {message}
+            </span>
+            <span
+              data-testid="progress-percentage"
+              className="px-2 py-0.5 rounded-full border border-primary/25 bg-primary/10 text-primary font-mono text-[10px] font-semibold"
+            >
+              {Math.min(100, Math.max(0, progress))}%
+            </span>
+          </div>
         </div>
 
-        {/* Live Counters */}
-        <div className="flex items-center gap-2 flex-wrap">
+        {/* Live Counters + Completion Action */}
+        <div className="flex items-center gap-2 flex-wrap shrink-0">
           <LiveCounter
             value={violationsCount}
             label="VIOLATIONS"
@@ -112,87 +149,11 @@ export const ScanProgress: React.FC = () => {
               testId="cost-counter"
             />
           )}
-        </div>
-      </div>
-
-      {/* Stage Timeline Stepper */}
-      <StageTimeline currentStage={stage} isCompleted={isCompleted} />
-
-      {/* Main Live Progress Section - Flat hairline border, no shadows */}
-      <div className="border border-line bg-paper p-5 sm:p-6 flex flex-col gap-5">
-        {/* Progress Bar with solid primary fill */}
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center justify-between text-xs font-mono">
-            <span className="text-[11px] font-mono uppercase tracking-[0.08em] text-muted flex items-center gap-1.5">
-              <Activity size={13} className="text-primary" />
-              Overall pipeline progress
-            </span>
-            <span className="text-ink font-semibold" data-testid="progress-percentage">
-              {progress}%
-            </span>
-          </div>
-
-          <div
-            data-testid="progress-bar-container"
-            className="w-full h-2 bg-surface-2 rounded-[4px] overflow-hidden border border-line"
-          >
-            <div
-              data-testid="progress-bar-fill"
-              className="h-full bg-primary transition-all duration-300 ease-out"
-              style={{ width: `${Math.min(100, Math.max(0, progress))}%` }}
-            />
-          </div>
-        </div>
-
-        {/* Current Stage Narrative Area */}
-        <div className="p-4 rounded-[6px] bg-surface-1 border border-line flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start sm:items-center gap-3">
-            <div className="p-2 rounded-[6px] bg-paper border border-line shrink-0">
-              {isCompleted ? (
-                <CheckCircle2 size={20} className="text-emerald" />
-              ) : isLlmActive ? (
-                <Loader2 size={20} className="animate-spin text-primary" />
-              ) : (
-                <Loader2 size={20} className="animate-spin text-primary" />
-              )}
-            </div>
-
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[11px] font-mono uppercase tracking-[0.08em] text-muted">
-                  Current stage
-                </span>
-                <span className="text-line">&bull;</span>
-                <span
-                  data-testid="active-stage-label"
-                  className="text-sm font-semibold text-ink"
-                >
-                  {displayStageTitle}
-                </span>
-
-                {/* AI LLM Tag in primary accent */}
-                {isLlmActive && (
-                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[4px] text-[10px] font-mono uppercase tracking-[0.08em] font-medium bg-primary/10 text-primary border border-primary/20">
-                    Nemotron
-                  </span>
-                )}
-              </div>
-
-              <p
-                data-testid="live-stage-message"
-                className="text-xs sm:text-sm text-muted font-mono mt-1"
-              >
-                {message}
-              </p>
-            </div>
-          </div>
-
-          {/* Quick action button when completed */}
           {isCompleted && (
-            <Link to={`/report/${scanId}`} className="shrink-0">
+            <Link to={`/report/${scanId}`}>
               <Button
                 variant="primary"
-                size="md"
+                size="sm"
                 rightIcon={<ArrowRight size={14} />}
               >
                 View audit report
@@ -200,48 +161,61 @@ export const ScanProgress: React.FC = () => {
             </Link>
           )}
         </div>
-
-        {/* Interrupted state callout */}
-        {error && (
-          <div
-            data-testid="scan-error-alert"
-            className="p-4 rounded-[6px] bg-coral/10 border border-coral/20 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-coral"
-          >
-            <div className="flex items-center gap-2.5">
-              <AlertTriangle size={18} className="shrink-0 text-coral" />
-              <div>
-                <div className="text-xs font-semibold">
-                  Audit execution interrupted
-                </div>
-                <div className="text-xs text-ink/80 mt-0.5">{error}</div>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={retryConnection}
-                leftIcon={<RotateCcw size={13} />}
-              >
-                Retry Stream
-              </Button>
-              <Link to="/">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  leftIcon={<HomeIcon size={13} />}
-                >
-                  Try Again
-                </Button>
-              </Link>
-            </div>
-          </div>
-        )}
       </div>
 
+      {/* Interrupted state callout */}
+      {error && (
+        <div
+          data-testid="scan-error-alert"
+          className="rounded-[10px] p-4 bg-coral/10 border border-coral/25 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-coral"
+        >
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle size={18} className="shrink-0 text-coral" />
+            <div>
+              <div className="text-xs font-semibold">
+                Audit execution interrupted
+              </div>
+              <div className="text-xs text-ink/80 mt-0.5">{error}</div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={retryConnection}
+              leftIcon={<RotateCcw size={13} />}
+            >
+              Retry Stream
+            </Button>
+            <Link to="/">
+              <Button
+                variant="secondary"
+                size="sm"
+                leftIcon={<HomeIcon size={13} />}
+              >
+                Try Again
+              </Button>
+            </Link>
+          </div>
+        </div>
+      )}
+
+      {/* Software Factory Live Visualization */}
+      <HarnessedLoopAnimation
+        liveMode
+        stage={stage}
+        progress={progress}
+        violationsCount={violationsCount}
+        isCompleted={isCompleted}
+        data={data}
+        history={history}
+      />
+
+      <RepairAttempts attempts={attempts} />
+
       {/* Real-time Event Feed - Flat hairline borders */}
-      <div className="border border-line bg-paper p-4 sm:p-5">
+      <div className="rounded-[12px] border border-line bg-paper p-4 sm:p-5">
         <div className="flex items-center justify-between pb-2.5 border-b border-line mb-3">
           <div className="text-[11px] font-mono uppercase tracking-[0.08em] text-ink font-semibold flex items-center gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-primary" />

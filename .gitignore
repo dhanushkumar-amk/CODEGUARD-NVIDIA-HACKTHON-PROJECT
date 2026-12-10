@@ -98,5 +98,10 @@ scratch/
 temp_clones/
 backend/temp_clones/
 generated_reports/
+
+# Local SQLite databases
+*.db
+*.sqlite
+*.sqlite3
 backend/generated_reports/
 *.tmp

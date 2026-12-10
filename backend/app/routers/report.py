@@ -20,7 +20,14 @@ from app.models.schemas import (
     ScanReport,
 )
 from app.services.aggregator_service import build_scan_report
-from app.state import get_scan
+from app.services.evidence_view_service import (
+    EvidencePlannerBusy,
+    EvidencePlannerUnavailable,
+    EvidenceView,
+    EvidenceViewRequest,
+    plan_evidence_view,
+)
+from app.state import get_scan, scans
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +60,16 @@ async def get_scan_report(scan_id: str) -> ScanReport:
     all identified violations, synthesized patches, and sandbox test results.
     Returns the real aggregated report from build_scan_report().
     """
+    # Hydrate durable DB state first if this scan isn't actively loaded in memory
+    scan_row = None
+    try:
+        scan_row = await get_scan_row(scan_id)
+        if scan_row is not None and (scan_id not in scans or not scans[scan_id].get("is_active_real_scan")):
+            from app.services.orchestrator import _hydrate_memory_state_from_db
+            await _hydrate_memory_state_from_db(scan_id)
+    except Exception as db_err:
+        logger.warning(f"Skipping DB hydration for report {scan_id}: {db_err}")
+
     scan = get_scan(scan_id)
     if not scan:
         raise HTTPException(
@@ -75,7 +92,8 @@ async def get_scan_report(scan_id: str) -> ScanReport:
 
     # Enrich with durable DB source_commit_sha & attempt_history if available
     try:
-        scan_row = await get_scan_row(scan_id)
+        if scan_row is None:
+            scan_row = await get_scan_row(scan_id)
         if scan_row is not None:
             if scan_row.source_commit_sha and not report.source_commit_sha:
                 report.source_commit_sha = scan_row.source_commit_sha
@@ -107,6 +125,17 @@ async def get_scan_report(scan_id: str) -> ScanReport:
         logger.debug(f"Skipping DB enrichment for report {scan_id}: {db_err}")
 
     return report
+
+
+@router.post("/{scan_id}/evidence-view", response_model=EvidenceView)
+async def create_evidence_view(scan_id: str, request: EvidenceViewRequest) -> EvidenceView:
+    report = await get_scan_report(scan_id)
+    try:
+        return await plan_evidence_view(report, request.question)
+    except EvidencePlannerBusy:
+        raise HTTPException(status_code=429, detail="Evidence planner is busy. Try again shortly.")
+    except EvidencePlannerUnavailable:
+        raise HTTPException(status_code=503, detail="Could not compose an evidence view.")
 
 
 @router.get(

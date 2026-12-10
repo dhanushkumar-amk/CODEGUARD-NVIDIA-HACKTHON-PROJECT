@@ -4,6 +4,7 @@ Coordinates: DETECT -> DIAGNOSE -> REPAIR -> VERIFY -> REVIEW
 with PostgreSQL/SQLite stage checkpointing, typed RepairBrief handoffs,
 and a bounded verification-driven repair loop (max 1 revision/finding, 5/scan).
 """
+import asyncio
 import logging
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -24,17 +25,19 @@ from app.models.schemas import (
     RepairBrief,
     VerificationResult,
     Violation,
+    ViolationCategory,
 )
 from app.services.aggregator_service import build_scan_report
 from app.services.detector_service import detect_violations
 from app.services.diagnosis_service import diagnose_all
 from app.services.explainer_service import generate_all_explanations
 from app.services.fixer_service import generate_all_fixes, generate_fix, get_fix_context
-from app.services.llm_client import get_scan_usage_stats
+from app.services.llm_client import _scan_usage, get_scan_usage_stats
 from app.services.report_formatter_service import (
     generate_executive_summary,
     save_report_files,
 )
+from app.services.sandbox_orchestrator import cleanup_scan_sandboxes
 from app.services.verification_service import (
     calculate_overall_improvement,
     get_baseline_score,
@@ -117,6 +120,18 @@ def classify_verification_failure(
     return FailureCategory.SYNTAX_OR_BUILD_ERROR, passed, failed, skipped
 
 
+async def _sync_usage_to_db(scan_id: str) -> None:
+    """Persist current per-scan LLM token usage & cost to durable storage."""
+    usage = get_scan_usage_stats(scan_id)
+    if usage.get("total_calls", 0) > 0 or usage.get("total_cost_usd", 0.0) > 0:
+        await update_scan_fields(
+            scan_id,
+            ultra_calls_used=usage.get("ultra_calls", 0),
+            ultra_cost_usd=usage.get("ultra_cost_usd", 0.0),
+            fast_cost_usd=usage.get("fast_cost_usd", 0.0),
+        )
+
+
 async def _hydrate_memory_state_from_db(scan_id: str) -> Optional[Dict[str, Any]]:
     """Rehydrate in-memory `scans[scan_id]` from durable DB state after a worker restart."""
     row = await get_scan_row(scan_id)
@@ -126,6 +141,13 @@ async def _hydrate_memory_state_from_db(scan_id: str) -> Optional[Dict[str, Any]
     violations: List[DiagnosedViolation] = []
     for f in sorted(row.findings, key=lambda x: (x.priority_rank or 9999)):
         brief = f.repair_brief or {}
+        raw_cat = f.category
+        if isinstance(raw_cat, str) and "." in raw_cat:
+            raw_cat = raw_cat.split(".")[-1]
+        try:
+            cat_val = ViolationCategory(raw_cat)
+        except Exception:
+            cat_val = ViolationCategory.OTHER
         violations.append(
             DiagnosedViolation(
                 id=f.violation_id,
@@ -137,7 +159,7 @@ async def _hydrate_memory_state_from_db(scan_id: str) -> Optional[Dict[str, Any]
                 selector=f.selector,
                 context_snippet=f.context_snippet,
                 wcag_criterion=f.wcag_criterion,
-                category=f.category,
+                category=cat_val,
                 severity_score=f.severity_score,
                 priority_rank=f.priority_rank,
                 root_cause=brief.get("root_cause", "Accessibility defect."),
@@ -211,7 +233,21 @@ async def _hydrate_memory_state_from_db(scan_id: str) -> Optional[Dict[str, Any]
         "current_stage": row.current_stage,
         "is_active_real_scan": True,
         "revisions_used": row.revisions_used,
+        "start_timestamp": row.created_at.timestamp() if row.created_at else None,
+        "created_at": row.created_at,
     }
+    if (row.fast_cost_usd or 0.0) > 0 or (row.ultra_cost_usd or 0.0) > 0 or (row.ultra_calls_used or 0) > 0:
+        _scan_usage[scan_id] = {
+            "scan_id": scan_id,
+            "fast_calls": 0,
+            "ultra_calls": row.ultra_calls_used or 0,
+            "total_calls": max(1, row.ultra_calls_used or 0),
+            "fast_cost_usd": row.fast_cost_usd or 0.0,
+            "ultra_cost_usd": row.ultra_cost_usd or 0.0,
+            "total_cost_usd": round((row.fast_cost_usd or 0.0) + (row.ultra_cost_usd or 0.0), 6),
+            "input_tokens": 0,
+            "output_tokens": 0,
+        }
     return scans[scan_id]
 
 
@@ -284,6 +320,7 @@ async def run_orchestrated_scan(scan_id: str) -> None:
         )
         violations = await detect_violations(scan_id)
         await _persist_findings(scan_id, violations, repo_path)
+        await _sync_usage_to_db(scan_id)
         await mark_stage_completed(scan_id, "detect", next_stage="diagnose")
     else:
         logger.info(f"[{scan_id}] Skipping completed stage 'detect'")
@@ -299,6 +336,7 @@ async def run_orchestrated_scan(scan_id: str) -> None:
         await diagnose_all(scan_id)
         explained = await generate_all_explanations(scan_id)
         await _persist_findings(scan_id, explained, repo_path)
+        await _sync_usage_to_db(scan_id)
         await mark_stage_completed(scan_id, "diagnose", next_stage="repair")
     else:
         logger.info(f"[{scan_id}] Skipping completed stage 'diagnose'")
@@ -329,6 +367,7 @@ async def run_orchestrated_scan(scan_id: str) -> None:
                 status=fx.status,
                 failure_reason=fx.failure_reason,
             )
+        await _sync_usage_to_db(scan_id)
         await mark_stage_completed(scan_id, "repair", next_stage="verify")
     else:
         logger.info(f"[{scan_id}] Skipping completed stage 'repair'")
@@ -344,10 +383,26 @@ async def run_orchestrated_scan(scan_id: str) -> None:
                     baseline_violations=scan_data.get("baseline_axe_violations", []),
                 )
 
-            v_results = await verify_all_fixes(scan_id)
-            vr_by_fix = {vr.fix_id: vr for vr in v_results}
-
             fixes_list: List[ProposedFix] = list(scan_data.get("fixes", []))
+            eligible_fixes = [f for f in fixes_list if getattr(f, "status", "proposed") != "failed"]
+            if baseline_score is None:
+                v_results = await verify_all_fixes(scan_id)
+            else:
+                max_workers = max(1, settings.SANDBOX_MAX_CONCURRENT - 1)
+                verif_sem = asyncio.Semaphore(max_workers)
+
+                async def _verify_one(fx: ProposedFix) -> VerificationResult:
+                    async with verif_sem:
+                        return await verify_single_fix(
+                            fix=fx,
+                            repo_path=repo_path,
+                            scan_id=scan_id,
+                            base_score=baseline_score,
+                        )
+
+                v_results = list(await asyncio.gather(*[_verify_one(fx) for fx in eligible_fixes]))
+                scan_data["verification_results"] = v_results
+            vr_by_fix = {vr.fix_id: vr for vr in v_results}
             diagnosed_map: Dict[str, DiagnosedViolation] = {
                 v.id: v
                 for v in (scan_data.get("diagnosed_violations") or scan_data.get("violations", []))
@@ -479,6 +534,8 @@ async def run_orchestrated_scan(scan_id: str) -> None:
             await calculate_overall_improvement(scan_id)
         except Exception as verify_err:
             logger.warning(f"Verification stage encountered an error for scan {scan_id}: {verify_err}")
+        finally:
+            await cleanup_scan_sandboxes(scan_id)
         await mark_stage_completed(scan_id, "verify", next_stage="review")
     else:
         logger.info(f"[{scan_id}] Skipping completed stage 'verify'")

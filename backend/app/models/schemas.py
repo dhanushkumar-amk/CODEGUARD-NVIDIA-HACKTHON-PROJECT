@@ -172,6 +172,12 @@ class ProposedFix(BaseModel):
             self.remediated_code = self.fixed_lines
 
 
+class RepairAttempt(BaseModel):
+    number: int
+    outcome: str
+    reason: Optional[str] = None
+
+
 class VerificationResult(BaseModel):
     """Outcome of sandbox verification using axe-core and project test suite."""
     fix_id: str = Field(description="Identifier of the tested fix")
@@ -185,6 +191,7 @@ class VerificationResult(BaseModel):
     reason: Optional[str] = Field(default=None, description="Detailed explanation if verification failed or was skipped")
     violations_resolved: bool = Field(default=True, description="Whether targeted defect was resolved")
     sandbox_id: Optional[str] = Field(default=None, description="Nebius sandbox container ID")
+    attempts: List[RepairAttempt] = Field(default_factory=list)
     sandbox_logs: Optional[str] = Field(default=None, description="Execution logs from sandbox")
 
 
@@ -281,7 +288,7 @@ class ScanReport(BaseModel):
     branch: str = Field(default="main", description="Git branch audited")
     source_commit_sha: Optional[str] = Field(default=None, description="Pinned source commit SHA")
     violations: List[Violation] = Field(default_factory=list, description="List of detected violations (backward compat)")
-    fixes: List[ProposedFix] = Field(default=list, description="List of synthesized fixes (backward compat)")
+    fixes: List[ProposedFix] = Field(default_factory=list, description="List of synthesized fixes (backward compat)")
     verification_results: List[VerificationResult] = Field(
         default_factory=list, description="List of sandbox verification results (backward compat)"
     )
